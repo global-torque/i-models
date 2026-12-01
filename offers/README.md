@@ -4,7 +4,8 @@ This package is the shared offering schema:
 
 - `OfferOffer` maps `offer_offers`;
 - `OfferOfferFiler` maps `offer_offer_filers`;
-- `OfferComment` maps `offer_comments`.
+- `OfferComment` maps the first-party `comment_comments` table through
+  `content_type_id` and `object_id` rather than an offer-specific foreign key.
 
 It also defines status, security, regulation, jurisdiction, tokenization, fund
 structure, filer, and comment enums. Nullable generated-style wrappers provide
