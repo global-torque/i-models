@@ -63,6 +63,7 @@ type InvestmentInvestment struct {
 	VaultRequestedAt                pgtype.Timestamptz   `db:"vault_requested_at" json:"vault_requested_at,omitempty" yaml:"vault_requested_at,omitempty"`
 	VaultClaimableAt                pgtype.Timestamptz   `db:"vault_claimable_at" json:"vault_claimable_at,omitempty" yaml:"vault_claimable_at,omitempty"`
 	VaultClaimedAt                  pgtype.Timestamptz   `db:"vault_claimed_at" json:"vault_claimed_at,omitempty" yaml:"vault_claimed_at,omitempty"`
+	VaultData                       map[string]any       `db:"vault_data" json:"vault_data" yaml:"vault_data"`
 }
 
 // IsFundingTypeWire temporary fix for https://github.com/Joker/jade/issues/59
@@ -129,6 +130,7 @@ func (model InvestmentInvestment) ToJSON() map[string]any {
 		"vault_requested_at":                  model.VaultRequestedAt,
 		"vault_claimable_at":                  model.VaultClaimableAt,
 		"vault_claimed_at":                    model.VaultClaimedAt,
+		"vault_data":                          model.VaultData,
 	}
 }
 
@@ -149,7 +151,7 @@ func (model InvestmentInvestment) Fields() []string {
 		"asset_amount_raw", "share_amount_raw", "pending_assets_raw",
 		"claimable_assets_raw", "claimable_shares_raw", "claimed_assets_raw",
 		"claimed_shares_raw", "vault_transition_version", "vault_request_locked_at",
-		"vault_requested_at", "vault_claimable_at", "vault_claimed_at",
+		"vault_requested_at", "vault_claimable_at", "vault_claimed_at", "vault_data",
 	}
 }
 
@@ -197,6 +199,7 @@ type InvestmentRedemption struct {
 	CancelledAt                     pgtype.Timestamptz  `db:"cancelled_at" json:"cancelled_at,omitempty"`
 	CreatedAt                       pgtype.Timestamptz  `db:"created_at" json:"created_at"`
 	UpdatedAt                       pgtype.Timestamptz  `db:"updated_at" json:"updated_at"`
+	VaultData                       map[string]any      `db:"vault_data" json:"vault_data"`
 }
 
 func (model InvestmentRedemption) ToJSON() map[string]any {
@@ -231,6 +234,7 @@ func (model InvestmentRedemption) ToJSON() map[string]any {
 		"cancelled_at":                        model.CancelledAt,
 		"created_at":                          model.CreatedAt,
 		"updated_at":                          model.UpdatedAt,
+		"vault_data":                          model.VaultData,
 	}
 }
 
@@ -244,7 +248,7 @@ func (model InvestmentRedemption) Fields() []string {
 		"claimable_assets_raw", "claimable_shares_raw", "claimed_assets_raw",
 		"claimed_shares_raw", "transition_version", "request_locked_at",
 		"requested_at", "claimable_at", "claimed_at", "cancelled_at", "created_at",
-		"updated_at",
+		"updated_at", "vault_data",
 	}
 }
 
