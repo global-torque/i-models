@@ -1,12 +1,17 @@
 package evmwalletoperations
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
-func TestWalletSessionReservationConsumptionIsInternal(t *testing.T) {
+func TestInternalWalletOperationFieldsAreNotExposed(t *testing.T) {
 	t.Parallel()
 
+	wakeGeneration := 0
 	operation := WalletOperation{
-		WalletSessionReservationConsumed: true,
+		WalletSessionReservationConsumed:  true,
+		VaultDepositFailureWakeGeneration: &wakeGeneration,
 	}
 	if got := operation.GetValueByTag(
 		"wallet_session_reservation_consumed",
@@ -20,6 +25,15 @@ func TestWalletSessionReservationConsumptionIsInternal(t *testing.T) {
 		t.Fatal(
 			"WalletOperation.ToJSON() exposed internal reservation consumption",
 		)
+	}
+	if got := operation.GetValueByTag("vault_deposit_failure_wake_generation"); got != &wakeGeneration {
+		t.Fatalf("GetValueByTag(vault_deposit_failure_wake_generation) = %#v, want pointer to zero", got)
+	}
+	if !slices.Contains(operation.Fields(), "vault_deposit_failure_wake_generation") {
+		t.Fatal("WalletOperation.Fields() omitted the internal deposit failure wake generation")
+	}
+	if _, exposed := operation.ToJSON()["vault_deposit_failure_wake_generation"]; exposed {
+		t.Fatal("WalletOperation.ToJSON() exposed internal deposit failure wake generation")
 	}
 }
 
