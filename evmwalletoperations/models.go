@@ -21,6 +21,7 @@ type WalletOperation struct {
 	Chain                                string             `db:"chain" json:"chain"`
 	Source                               OperationSourceT   `db:"source" json:"source"`
 	Type                                 OperationTypeT     `db:"type" json:"type"`
+	LogicalAction                        *string            `db:"logical_action" json:"logical_action,omitempty"`
 	Status                               OperationStatusT   `db:"status" json:"status"`
 	Amount                               string             `db:"amount" json:"amount"`
 	AmountRaw                            string             `db:"amount_raw" json:"amount_raw"`
@@ -90,7 +91,6 @@ type WalletOperation struct {
 	ReceiptExecutionStatus               *string            `db:"receipt_execution_status" json:"receipt_execution_status,omitempty"`
 	ExpectedActionStatus                 *string            `db:"expected_action_status" json:"expected_action_status,omitempty"`
 	ExpectedActionFailureCode            *string            `db:"expected_action_failure_code" json:"expected_action_failure_code,omitempty"`
-	VaultDepositFailureWakeGeneration    *int               `db:"vault_deposit_failure_wake_generation" json:"-"`
 	CreatedAt                            pgtype.Timestamptz `db:"created_at" json:"created_at"`
 	UpdatedAt                            pgtype.Timestamptz `db:"updated_at" json:"updated_at"`
 
@@ -111,7 +111,7 @@ func (model WalletOperation) Fields() []string {
 		"contract_function_selector", "call_data", "transaction_call_data", "receipt_block_hash",
 		"receipt_execution_status", "expected_action_status", "expected_action_failure_code",
 		"provider_prepared_call_raw", "wallet_session_reservation_consumed",
-		"vault_deposit_failure_wake_generation",
+		"logical_action",
 	}
 }
 
@@ -122,9 +122,7 @@ func (model WalletOperation) Table() string {
 func (model WalletOperation) ToJSON() map[string]any {
 	res := map[string]any{}
 	for _, field := range model.Fields() {
-		if field == "provider_prepared_call_raw" ||
-			field == "wallet_session_reservation_consumed" ||
-			field == "vault_deposit_failure_wake_generation" {
+		if field == "provider_prepared_call_raw" || field == "wallet_session_reservation_consumed" {
 			continue
 		}
 		res[field] = model.GetValueByTag(field)
@@ -164,6 +162,8 @@ func (model WalletOperation) GetValueByTag(name string) any {
 		return model.Source
 	case "type":
 		return model.Type
+	case "logical_action":
+		return model.LogicalAction
 	case "status":
 		return model.Status
 	case "amount":
@@ -236,8 +236,6 @@ func (model WalletOperation) GetValueByTag(name string) any {
 		return model.ExpectedActionStatus
 	case "expected_action_failure_code":
 		return model.ExpectedActionFailureCode
-	case "vault_deposit_failure_wake_generation":
-		return model.VaultDepositFailureWakeGeneration
 	case "provider_prepared_call_raw":
 		return model.ProviderPreparedCallRaw
 	case "wallet_session_reservation_consumed":

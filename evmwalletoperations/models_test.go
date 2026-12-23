@@ -1,18 +1,14 @@
 package evmwalletoperations
 
 import (
-	"slices"
+	"encoding/json"
 	"testing"
 )
 
 func TestInternalWalletOperationFieldsAreNotExposed(t *testing.T) {
 	t.Parallel()
 
-	wakeGeneration := 0
-	operation := WalletOperation{
-		WalletSessionReservationConsumed:  true,
-		VaultDepositFailureWakeGeneration: &wakeGeneration,
-	}
+	operation := WalletOperation{WalletSessionReservationConsumed: true}
 	if got := operation.GetValueByTag(
 		"wallet_session_reservation_consumed",
 	); got != true {
@@ -26,14 +22,51 @@ func TestInternalWalletOperationFieldsAreNotExposed(t *testing.T) {
 			"WalletOperation.ToJSON() exposed internal reservation consumption",
 		)
 	}
-	if got := operation.GetValueByTag("vault_deposit_failure_wake_generation"); got != &wakeGeneration {
-		t.Fatalf("GetValueByTag(vault_deposit_failure_wake_generation) = %#v, want pointer to zero", got)
+}
+
+func TestWalletOperationLogicalActionProjection(t *testing.T) {
+	t.Parallel()
+
+	action := "custody_funding"
+	for _, tt := range []struct {
+		name     string
+		action   *string
+		wantJSON string
+	}{
+		{name: "unknown"},
+		{name: "stored", action: &action, wantJSON: `"custody_funding"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			operation := WalletOperation{LogicalAction: tt.action}
+			if got := operation.ToJSON()["logical_action"]; got != tt.action {
+				t.Fatalf("ToJSON logical_action = %#v, want %#v", got, tt.action)
+			}
+
+			data, err := json.Marshal(operation)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(data, &fields); err != nil {
+				t.Fatal(err)
+			}
+			if got := string(fields["logical_action"]); got != tt.wantJSON {
+				t.Fatalf("JSON logical_action = %q, want %q", got, tt.wantJSON)
+			}
+		})
 	}
-	if !slices.Contains(operation.Fields(), "vault_deposit_failure_wake_generation") {
-		t.Fatal("WalletOperation.Fields() omitted the internal deposit failure wake generation")
+}
+
+func TestOperationStatusValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []OperationStatusT{"created", "submitted", "confirmed", "failed", "reorged"} {
+		if err := status.IsValid(); err != nil {
+			t.Errorf("rejected persisted status %q: %v", status, err)
+		}
 	}
-	if _, exposed := operation.ToJSON()["vault_deposit_failure_wake_generation"]; exposed {
-		t.Fatal("WalletOperation.ToJSON() exposed internal deposit failure wake generation")
+	if err := OperationStatusT("reversed").IsValid(); err == nil {
+		t.Error("accepted obsolete status reversed")
 	}
 }
 
