@@ -428,6 +428,7 @@ const (
 	AccreditationTInfoRequired     AccreditationT = "info_required"
 	AccreditationTInfoPending      AccreditationT = "info_pending"
 	AccreditationTExpired          AccreditationT = "expired"
+	AccreditationTReasonableBelief AccreditationT = "reasonable_belief"
 	AccreditationTApproved         AccreditationT = "approved"
 	AccreditationTDeclined         AccreditationT = "declined"
 )
@@ -441,6 +442,7 @@ func AllAccreditationT() []AccreditationT {
 		AccreditationTInfoRequired,
 		AccreditationTInfoPending,
 		AccreditationTExpired,
+		AccreditationTReasonableBelief,
 		AccreditationTApproved,
 		AccreditationTDeclined,
 	}
@@ -448,7 +450,7 @@ func AllAccreditationT() []AccreditationT {
 
 func (e AccreditationT) IsValid() error {
 	switch e {
-	case AccreditationTNew, AccreditationTPending, AccreditationTDocumentRequired, AccreditationTDocumentPending, AccreditationTInfoRequired, AccreditationTInfoPending, AccreditationTExpired, AccreditationTApproved, AccreditationTDeclined:
+	case AccreditationTNew, AccreditationTPending, AccreditationTDocumentRequired, AccreditationTDocumentPending, AccreditationTInfoRequired, AccreditationTInfoPending, AccreditationTExpired, AccreditationTReasonableBelief, AccreditationTApproved, AccreditationTDeclined:
 		return nil
 	default:
 		return errors.New("enum is not valid")

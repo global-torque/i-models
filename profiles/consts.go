@@ -19,12 +19,13 @@ const (
 )
 
 const (
-	AccNew          AccType = "new"
-	AccInProgress   AccType = "in_progress"
-	AccInfoRequired AccType = "info_required"
-	AccApproved     AccType = "approved"
-	AccDeclined     AccType = "declined"
-	AccExpired      AccType = "expired"
+	AccNew              AccType = "new"
+	AccInProgress       AccType = "in_progress"
+	AccInfoRequired     AccType = "info_required"
+	AccReasonableBelief AccType = "reasonable_belief"
+	AccApproved         AccType = "approved"
+	AccDeclined         AccType = "declined"
+	AccExpired          AccType = "expired"
 )
 
 const (

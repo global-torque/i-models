@@ -322,6 +322,23 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 			operation.TransactionFromAddress,
 		)
 	}
+	if operation.LogicalAction != nil {
+		t.Fatalf("unset logical action = %q, want nil", *operation.LogicalAction)
+	}
+
+	updated, err := orm.Update[evmwalletoperations.WalletOperation](
+		ctx, repo, sq.Eq{"id": operationID}, map[string]any{"logical_action": "transfer"},
+	)
+	if err != nil || !updated {
+		t.Fatalf("store logical action: updated=%t, err=%v", updated, err)
+	}
+	operation, err = orm.RetrieveOne[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": operationID})
+	if err != nil {
+		t.Fatalf("retrieve stored logical action: %v", err)
+	}
+	if operation.LogicalAction == nil || *operation.LogicalAction != "transfer" {
+		t.Fatalf("stored logical action = %v, want transfer", operation.LogicalAction)
+	}
 
 	var effectID int64
 	err = tx.QueryRow(ctx, `

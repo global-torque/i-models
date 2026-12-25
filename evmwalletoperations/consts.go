@@ -1,5 +1,11 @@
 package evmwalletoperations
 
+import (
+	"slices"
+
+	"github.com/pkg/errors"
+)
+
 type OperationTypeT string
 type OperationStatusT string
 type OperationSourceT string
@@ -16,6 +22,7 @@ const (
 	OperationStatusSubmitted OperationStatusT = "submitted"
 	OperationStatusConfirmed OperationStatusT = "confirmed"
 	OperationStatusFailed    OperationStatusT = "failed"
+	OperationStatusReorged   OperationStatusT = "reorged"
 )
 
 const (
@@ -39,7 +46,16 @@ func AllOperationStatusT() []OperationStatusT {
 		OperationStatusSubmitted,
 		OperationStatusConfirmed,
 		OperationStatusFailed,
+		OperationStatusReorged,
 	}
+}
+
+// IsValid checks whether the status is a PostgreSQL wallet operation status.
+func (value OperationStatusT) IsValid() error {
+	if !slices.Contains(AllOperationStatusT(), value) {
+		return errors.New("enum is not valid")
+	}
+	return nil
 }
 
 func AllOperationSourceT() []OperationSourceT {
