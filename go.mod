@@ -5,6 +5,7 @@ go 1.25.8
 require (
 	github.com/Masterminds/squirrel v1.5.4
 	github.com/global-torque/go-common/context/v2 v2.0.1
+	github.com/global-torque/go-common/httputils/v2 v2.1.0
 	github.com/global-torque/go-common/logger/v2 v2.0.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.10.0

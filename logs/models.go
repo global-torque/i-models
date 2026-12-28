@@ -14,6 +14,7 @@ import (
 	"github.com/global-torque/go-common/db/v2"
 	"github.com/global-torque/go-common/logger/v2"
 	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type ContextKey rune
@@ -59,14 +60,6 @@ func LogHttpRequest(
 		model    = LogLog{}
 	)
 
-	sql := fmt.Sprintf(`INSERT INTO %s(
-				service, "type", content_type_id, object_id, path,
-				request_created_at, request_id, request_headers, request_data, msg_id
-			) VALUES (
-				$1, $2, $3   , $4, $5, $6, $7, $8, $9, $10
-			) RETURNING id`, model.Table(),
-	)
-
 	contentID, err := GetContentID(ctx, db, objectLabel, objectModel)
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
@@ -89,9 +82,7 @@ func LogHttpRequest(
 		path = req.URL.EscapedPath()
 	}
 
-	err = db.QueryRow(
-		ctx,
-		sql,
+	err = insertRequest(ctx, db, &model,
 		serviceName,
 		logType,
 		contentID,
@@ -102,12 +93,29 @@ func LogHttpRequest(
 		header,
 		rawBody,
 		msgID,
-	).Scan(&model.ID)
+	)
 	if err != nil {
 		log.Error().Err(err).Msg("can't save log in database")
 		return &model, err
 	}
 	return &model, nil
+}
+
+func insertRequest(ctx context.Context, repo db.Repository, model *LogLog, service ServicesT, logType LogTypeT, contentID int, objectID, path string, createdAt time.Time, requestID string, headers any, data []byte, msgID string) error {
+	sql := fmt.Sprintf(`INSERT INTO %s(
+				service, "type", content_type_id, object_id, path,
+				request_created_at, request_id, request_headers, request_data, msg_id
+			) VALUES (
+				$1, $2, $3   , $4, $5, $6, $7, $8, $9, $10
+			) RETURNING id`, model.Table())
+	return repo.QueryRow(ctx, sql, service, logType, contentID, objectID, path, createdAt, requestID, headers, data, msgID).Scan(&model.ID)
+}
+
+func updateResponse(ctx context.Context, repo db.Repository, model *LogLog, status int, headers any, data []byte) (pgconn.CommandTag, error) {
+	sql := fmt.Sprintf(`UPDATE %s
+			SET status_code=$2, response_headers=$3, response_data=$4
+			WHERE id=$1`, model.Table())
+	return repo.Exec(ctx, sql, model.ID, status, headers, data)
 }
 
 // ToDo Use db.DB instead of pgxpool.Pool
@@ -206,11 +214,6 @@ func (model *LogLog) UpdateLog(resp *http.Response, log logger.Logger, db db.Rep
 	ctx := resp.Request.Context()
 	logID, _ := ctx.Value(keys.RequestLogID).(int)
 
-	sql := fmt.Sprintf(`UPDATE %s
-			SET status_code=$2, response_headers=$3, response_data=$4
-			WHERE id=$1`, model.Table(),
-	)
-
 	rawBody := []byte("{}")
 	if resp.Body != nil {
 		rawBody, _ = io.ReadAll(resp.Body)
@@ -230,14 +233,7 @@ func (model *LogLog) UpdateLog(resp *http.Response, log logger.Logger, db db.Rep
 	log.Trace().Str("path", resp.Request.RequestURI).
 		Int("logID", model.ID).Str("service", serviceName.String()).Msg(MsgRequestProcessed)
 
-	res, err := db.Exec(
-		ctx,
-		sql,
-		model.ID,
-		resp.StatusCode,
-		respHeader,
-		rawBody,
-	)
+	res, err := updateResponse(ctx, db, model, resp.StatusCode, respHeader, rawBody)
 	if err != nil {
 		log.Error().Err(err).Int("log_id", logID).Msg("can't update log in database")
 	}
