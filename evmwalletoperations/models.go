@@ -7,8 +7,7 @@ import (
 
 // WalletOperation is the canonical unified transaction record.
 //
-// TxHash is pgtype.Text so platform pre-insert rows can carry SQL NULL
-// and avoid the partial unique index `WHERE tx_hash IS NOT NULL`.
+// TxHash is NOT NULL with an empty-string default; the partial unique index covers nonempty values.
 // BlockTimestamp is pgtype.Timestamptz so it can be NULL until the
 // webhook resolves it from the block.
 type WalletOperation struct {
@@ -34,6 +33,7 @@ type WalletOperation struct {
 	TokenDecimals                        int                `db:"token_decimals" json:"token_decimals"`
 	CounterpartyAddress                  string             `db:"counterparty_address" json:"counterparty_address"`
 	TxHash                               pgtype.Text        `db:"tx_hash" json:"tx_hash"`
+	UserOpHash                           string             `db:"user_op_hash" json:"-"`
 	ExternalID                           string             `db:"external_id" json:"external_id"`
 	IdempotencyKey                       string             `db:"idempotency_key" json:"idempotency_key"`
 	ProviderEventID                      string             `db:"provider_event_id" json:"provider_event_id"`
@@ -102,7 +102,7 @@ func (model WalletOperation) Fields() []string {
 		"id", "user_id", "profile_id", "investment_id", "token_id", "wallet_address",
 		"chain", "source", "type", "status", "amount", "amount_raw", "price_usd",
 		"amount_usd", "token_ticker", "token_address", "token_name", "token_logo",
-		"token_decimals", "counterparty_address", "tx_hash", "external_id",
+		"token_decimals", "counterparty_address", "tx_hash", "user_op_hash", "external_id",
 		"idempotency_key", "provider_event_id", "failure_reason", "block_number",
 		"block_timestamp", "confirmation_count", "confirmation_target", "reorg_count",
 		"last_seen_block", "removed_at", "created_at", "updated_at",
@@ -122,7 +122,7 @@ func (model WalletOperation) Table() string {
 func (model WalletOperation) ToJSON() map[string]any {
 	res := map[string]any{}
 	for _, field := range model.Fields() {
-		if field == "provider_prepared_call_raw" || field == "wallet_session_reservation_consumed" {
+		if field == "provider_prepared_call_raw" || field == "wallet_session_reservation_consumed" || field == "user_op_hash" {
 			continue
 		}
 		res[field] = model.GetValueByTag(field)
@@ -188,6 +188,8 @@ func (model WalletOperation) GetValueByTag(name string) any {
 		return model.CounterpartyAddress
 	case "tx_hash":
 		return model.TxHash
+	case "user_op_hash":
+		return model.UserOpHash
 	case "external_id":
 		return model.ExternalID
 	case "idempotency_key":

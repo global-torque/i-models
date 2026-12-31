@@ -3,7 +3,9 @@ package schemaconformance_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"strconv"
 	"testing"
 
 	sq "github.com/Masterminds/squirrel"
@@ -11,6 +13,7 @@ import (
 	"github.com/global-torque/go-common/orm/v2"
 	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/webdevelop-pro/i-models/evmwalletoperationeffects"
 	"github.com/webdevelop-pro/i-models/evmwalletoperations"
@@ -18,6 +21,116 @@ import (
 	"github.com/webdevelop-pro/i-models/investments"
 	"github.com/webdevelop-pro/i-models/offers"
 )
+
+func TestWalletOperationUserOpHashAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+
+	insert := func(id int, chain string) {
+		t.Helper()
+		_, err := tx.Exec(ctx, `
+			INSERT INTO evm_wallet_operations(
+				id, chain, wallet_address, token_ticker, token_address, token_decimals,
+				amount, amount_raw, type, status, source, submission_status,
+				counterparty_address, idempotency_key
+			) VALUES ($1, $2, '0x1111111111111111111111111111111111111111',
+				'USDC', '0x2222222222222222222222222222222222222222', 6,
+				0, '0', 'deposit', 'submitted', 'chain', 'submitted',
+				'0x2222222222222222222222222222222222222222', $3)
+		`, id, chain, "projection-user-op-"+strconv.Itoa(-id))
+		if err != nil {
+			t.Fatalf("insert operation %d: %v", id, err)
+		}
+	}
+	insert(-701001, "ethereum-sepolia")
+	insert(-701002, "ethereum-sepolia")
+	insert(-701003, "ethereum")
+
+	const (
+		userOpHash = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+		mixedHash  = "0xABCDEFabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+		outerHash  = "0x1234567890123456789012345678901234567890123456789012345678901234"
+	)
+	retrieve := func(id int, want string) *evmwalletoperations.WalletOperation {
+		t.Helper()
+		operation, err := orm.RetrieveOne[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": id})
+		if err != nil {
+			t.Fatalf("retrieve operation %d: %v", id, err)
+		}
+		if got := operation.GetValueByTag("user_op_hash"); got != want {
+			t.Fatalf("operation %d user_op_hash = %#v, want %q", id, got, want)
+		}
+		if operation.UserID != nil || operation.ProfileID != nil {
+			t.Fatalf("operation %d unexpectedly has owners", id)
+		}
+		if _, ok := operation.ToJSON()["user_op_hash"]; ok {
+			t.Fatal("ToJSON exposed user_op_hash")
+		}
+		data, err := json.Marshal(operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["user_op_hash"]; ok {
+			t.Fatal("JSON exposed user_op_hash")
+		}
+		return operation
+	}
+
+	updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": -701001}, map[string]any{"user_op_hash": userOpHash, "tx_hash": outerHash})
+	if err != nil || !updated {
+		t.Fatalf("store distinct hashes: updated=%t err=%v", updated, err)
+	}
+	retrieve(-701002, "")
+	retrieve(-701003, "")
+	operation := retrieve(-701001, userOpHash)
+	if operation.TxHash.String != outerHash {
+		t.Fatalf("outer hash = %q, want %q", operation.TxHash.String, outerHash)
+	}
+	updated, err = orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": -701003}, map[string]any{"user_op_hash": mixedHash})
+	if err != nil || !updated {
+		t.Fatalf("store same hash on different chain: updated=%t err=%v", updated, err)
+	}
+	retrieve(-701003, mixedHash)
+
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = savepoint.Exec(ctx, "UPDATE evm_wallet_operations SET user_op_hash = $1 WHERE id = $2", mixedHash, -701002)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("case-insensitive same-chain collision error = %v, want unique violation", err)
+	}
+	if err := savepoint.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	retrieve(-701002, "")
+}
 
 type transactionRepository struct {
 	pgx.Tx
