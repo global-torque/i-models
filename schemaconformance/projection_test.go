@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"reflect"
 	"strconv"
 	"testing"
 
@@ -21,6 +22,142 @@ import (
 	"github.com/webdevelop-pro/i-models/investments"
 	"github.com/webdevelop-pro/i-models/offers"
 )
+
+func TestWalletOperationReceiptParticipantsAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+
+	var dataType, nullable string
+	err = tx.QueryRow(ctx, `SELECT data_type, is_nullable
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'evm_wallet_operations'
+			AND column_name = 'receipt_participants'`).Scan(&dataType, &nullable)
+	if err != nil || dataType != "jsonb" || nullable != "NO" {
+		t.Fatalf("receipt_participants column contract: type=%q nullable=%q err=%v", dataType, nullable, err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO evm_wallet_operations(
+			id, chain, wallet_address, token_ticker, token_address, token_decimals,
+			amount, amount_raw, type, status, source, submission_status,
+			counterparty_address, idempotency_key
+		) VALUES (-701004, 'ethereum-sepolia', '0x1111111111111111111111111111111111111111',
+			'USDC', '0x2222222222222222222222222222222222222222', 6,
+			0, '12345678901234567890123456789012345678901234567890', 'withdrawal', 'submitted', 'platform', 'submitted',
+			'0x3333333333333333333333333333333333333333', 'projection-receipt-participants')
+	`)
+	if err != nil {
+		t.Fatalf("insert operation: %v", err)
+	}
+
+	type projection struct {
+		ID                  int             `db:"id"`
+		ReorgCount          int             `db:"reorg_count"`
+		ReceiptParticipants json.RawMessage `db:"receipt_participants"`
+	}
+	read := func(wantGeneration int, wantJSON string) {
+		t.Helper()
+		value, err := orm.RetrieveOneAs[evmwalletoperations.WalletOperation, projection](ctx, repo, sq.Eq{"id": -701004})
+		if err != nil {
+			t.Fatalf("retrieve participant projection: %v", err)
+		}
+		var want any
+		if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
+			t.Fatal(err)
+		}
+		var projected any
+		if err := json.Unmarshal(value.ReceiptParticipants, &projected); err != nil {
+			t.Fatal(err)
+		}
+		if value.ID != -701004 || value.ReorgCount != wantGeneration || !reflect.DeepEqual(projected, want) {
+			t.Fatalf("participant projection = %#v, want generation=%d json=%s", value, wantGeneration, wantJSON)
+		}
+	}
+
+	read(0, `{}`)
+
+	const empty = `{"generation":0,"transfers":[]}`
+	const populated = `{"generation":1,"transfers":[{"kind":"erc20_transfer","index":0,"asset":"0x2222222222222222222222222222222222222222","from":"0x1111111111111111111111111111111111111111","to":"0x3333333333333333333333333333333333333333","amount_raw":"12345678901234567890123456789012345678901234567890","decimals":6,"occurrence":0}],"reserved":{"operation_id":-701004,"kind":"erc20_transfer","index":0}}`
+	for _, step := range []struct {
+		generation int
+		snapshot   string
+	}{{0, empty}, {1, populated}} {
+		_, err := tx.Exec(ctx, "UPDATE evm_wallet_operations SET reorg_count = $1, receipt_participants = $2::jsonb WHERE id = $3", step.generation, step.snapshot, -701004)
+		if err != nil {
+			t.Fatalf("store snapshot: %v", err)
+		}
+		read(step.generation, step.snapshot)
+	}
+
+	rows, err := tx.Query(ctx, "SELECT id, user_id, profile_id, receipt_participants FROM evm_wallet_operations WHERE id = $1", -701004)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByNameLax[evmwalletoperations.WalletOperation])
+	if err != nil {
+		t.Fatalf("read populated model: %v", err)
+	}
+	if operation.UserID != nil || operation.ProfileID != nil {
+		t.Fatal("operation unexpectedly has owners")
+	}
+	var tagged, want any
+	tagJSON, err := json.Marshal(operation.GetValueByTag("receipt_participants"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(tagJSON, &tagged); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(populated), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(tagged, want) {
+		t.Fatalf("tag accessor = %s, want %s", tagJSON, populated)
+	}
+	for _, field := range operation.Fields() {
+		if field == "receipt_participants" {
+			t.Fatal("default Fields exposed receipt_participants")
+		}
+	}
+	if _, ok := operation.ToJSON()["receipt_participants"]; ok {
+		t.Fatal("ToJSON exposed receipt_participants")
+	}
+	data, err := json.Marshal(operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["receipt_participants"]; ok {
+		t.Fatal("JSON exposed receipt_participants")
+	}
+	if _, ok := fields["ReceiptParticipants"]; ok {
+		t.Fatal("JSON exposed ReceiptParticipants")
+	}
+}
 
 func TestWalletOperationUserOpHashAgainstPostgreSQL(t *testing.T) {
 	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
