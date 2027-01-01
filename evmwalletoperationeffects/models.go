@@ -27,6 +27,7 @@ type WalletOperationEffect struct {
 	SubjectAddress           string             `db:"subject_address" json:"subject_address"`
 	ReceiptGeneration        int                `db:"receipt_generation" json:"receipt_generation"`
 	Canonical                bool               `db:"canonical" json:"canonical"`
+	RequestReviewHold        bool               `db:"request_review_hold" json:"request_review_hold"`
 	InvalidatedAt            pgtype.Timestamptz `db:"invalidated_at" json:"invalidated_at"`
 	CreatedAt                pgtype.Timestamptz `db:"created_at" json:"created_at"`
 }
@@ -55,6 +56,7 @@ func (model WalletOperationEffect) ToJSON() map[string]any {
 		"subject_address":            model.SubjectAddress,
 		"receipt_generation":         model.ReceiptGeneration,
 		"canonical":                  model.Canonical,
+		"request_review_hold":        model.RequestReviewHold,
 		"invalidated_at":             model.InvalidatedAt,
 		"created_at":                 model.CreatedAt,
 	}
@@ -67,7 +69,7 @@ func (model WalletOperationEffect) Fields() []string {
 		"token_decimals", "amount_raw", "counterparty_address", "contract_address",
 		"event_signature", "event_topics", "event_data", "event_assets_raw",
 		"event_shares_raw", "claim_business_allocations", "subject_address", "receipt_generation",
-		"canonical", "invalidated_at", "created_at",
+		"canonical", "request_review_hold", "invalidated_at", "created_at",
 	}
 }
 

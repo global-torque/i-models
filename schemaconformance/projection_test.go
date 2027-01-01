@@ -644,4 +644,74 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 			topicsJSON,
 		)
 	}
+
+	assertReviewHold := func(id int64, want bool) {
+		t.Helper()
+		projected, err := orm.RetrieveOne[evmwalletoperationeffects.WalletOperationEffect](ctx, repo, sq.Eq{"id": id})
+		if err != nil {
+			t.Fatalf("retrieve effect %d: %v", id, err)
+		}
+		if got, ok := projected.ToJSON()["request_review_hold"].(bool); !ok || got != want {
+			t.Errorf("effect %d ToJSON request_review_hold = %#v, want %t", id, projected.ToJSON()["request_review_hold"], want)
+		}
+		data, err := json.Marshal(projected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := fields["request_review_hold"].(bool); !ok || got != want {
+			t.Errorf("effect %d JSON request_review_hold = %#v, want %t", id, fields["request_review_hold"], want)
+		}
+	}
+	var defaultHold bool
+	if err := tx.QueryRow(ctx, "SELECT request_review_hold FROM evm_wallet_operation_effects WHERE id = $1", effectID).Scan(&defaultHold); err != nil {
+		t.Fatalf("read default request review hold: %v", err)
+	}
+	if defaultHold {
+		t.Fatal("default request review hold is true, want false")
+	}
+	assertReviewHold(effectID, false)
+
+	var requestOperationID int
+	err = tx.QueryRow(ctx, `
+		INSERT INTO evm_wallet_operations(
+			id, user_id, profile_id, chain, wallet_address, token_ticker,
+			token_address, token_decimals, amount, amount_raw, type, status,
+			source, submission_status, counterparty_address, idempotency_key,
+			tx_hash, block_number, block_timestamp, receipt_block_hash, reorg_count
+		) VALUES (
+			-700002, $1, $2, 'ethereum-sepolia', $3, 'USDC',
+			$4, 6, 1, '1000000', 'deposit', 'confirmed',
+			'chain', 'confirmed', $4, 'projection-held-request',
+			'0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+			123, clock_timestamp(),
+			'0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 3
+		) RETURNING id
+	`, userID, profileID, executorAddress, targetAddress).Scan(&requestOperationID)
+	if err != nil {
+		t.Fatalf("insert confirmed DepositRequest parent: %v", err)
+	}
+
+	var requestEffectID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO evm_wallet_operation_effects(
+			id, operation_id, chain, effect_kind, effect_index, wallet_address,
+			contract_address, event_signature, event_topics, event_data,
+			event_assets_raw, subject_address, receipt_generation, canonical, request_review_hold
+		) VALUES (
+			-700002, $1, 'ethereum-sepolia', 'contract_event', 18, $2,
+			$3, $4::text, jsonb_build_array($4::text, $5::text, $5::text, $6::text),
+			$7, '1000000', $2, 3, true, true
+		) RETURNING id
+	`, requestOperationID, executorAddress, targetAddress,
+		"0xbb58420bb8ce44e11b84e214cc0de10ce5e7c24d0355b2815c3d758b514cae72",
+		executorTopic, zeroValueData,
+		executorTopic+"00000000000000000000000000000000000000000000000000000000000f4240").Scan(&requestEffectID)
+	if err != nil {
+		t.Fatalf("insert held DepositRequest effect: %v", err)
+	}
+	assertReviewHold(requestEffectID, true)
 }
