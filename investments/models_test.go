@@ -2,8 +2,32 @@ package investments
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
+
+func TestInvestmentVaultStatusProjection(t *testing.T) {
+	t.Parallel()
+
+	model := InvestmentInvestment{VaultStatus: VaultStatusClaimable}
+	if !slices.Contains(model.Fields(), "vault_status") {
+		t.Fatal("investment default fields omit vault_status")
+	}
+	if got := model.ToJSON()["vault_status"]; got != VaultStatusClaimable {
+		t.Fatalf("ToJSON vault_status = %#v, want %q", got, VaultStatusClaimable)
+	}
+	encoded, err := json.Marshal(model)
+	if err != nil {
+		t.Fatalf("marshal investment: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(encoded, &payload); err != nil {
+		t.Fatalf("unmarshal investment JSON: %v", err)
+	}
+	if got := payload["vault_status"]; got != "claimable" {
+		t.Fatalf("JSON vault_status = %#v, want claimable", got)
+	}
+}
 
 func TestInvestmentAmountJSONUsesExactStringAndPreservesNullDraft(t *testing.T) {
 	t.Parallel()

@@ -432,6 +432,9 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retrieve investment projection: %v", err)
 	}
+	if investment.VaultStatus != investments.VaultStatusNotStarted {
+		t.Fatalf("omitted vault_status projected as %q, want not_started", investment.VaultStatus)
+	}
 	if investment.CreatedBy != userID ||
 		investment.Amount == nil ||
 		*investment.Amount != "123.456789000000000000" ||

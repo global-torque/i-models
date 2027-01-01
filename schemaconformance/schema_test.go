@@ -169,6 +169,7 @@ var persistedEnums = map[string][]string{ //nolint:gochecknoglobals // PostgreSQ
 	"investment_redemption_status_t":            enumStrings(investments.AllRedemptionStatusT()),
 	"investment_vault_pricing_status_t":         enumStrings(investments.AllVaultPricingStatusT()),
 	"investment_vault_request_origin_t":         enumStrings(investments.AllVaultRequestOriginT()),
+	"investment_vault_status_t":                 enumStrings(investments.AllVaultStatusT()),
 	"kyc_t":                                     enumStrings(investments.AllKycT()),
 	"log_type_t":                                enumStrings(logs.AllLogTypeT()),
 	"notification_status_t":                     enumStrings(notifications.AllNotificationStatusT()),
