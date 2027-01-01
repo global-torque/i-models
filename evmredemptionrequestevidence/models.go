@@ -1,6 +1,6 @@
 package evmredemptionrequestevidence
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // RedemptionRequestEvidence is an immutable checkpoint read captured before
 // request calldata is signed. Authority is derived from the operation-side

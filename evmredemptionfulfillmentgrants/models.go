@@ -1,6 +1,6 @@
 package evmredemptionfulfillmentgrants
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // RedemptionFulfillmentGrant is the persisted narrow authorization used by
 // automatic redemption fulfillment. Scope and provider evidence are retained

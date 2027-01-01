@@ -8,13 +8,14 @@ import (
 	"reflect"
 	"strconv"
 	"testing"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/global-torque/go-common/logger/v2"
 	"github.com/global-torque/go-common/orm/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/webdevelop-pro/i-models/evmwalletoperationeffects"
 	"github.com/webdevelop-pro/i-models/evmwalletoperations"
@@ -275,6 +276,96 @@ type transactionRepository struct {
 
 func (transactionRepository) Lg() logger.Logger { return logger.Logger{} }
 
+func TestNativeWalletOperationTypesAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+	created, err := orm.Create[evmwalletoperations.WalletOperation](ctx, repo, map[string]any{
+		"chain": "ethereum-sepolia", "wallet_address": "0x1111111111111111111111111111111111111111",
+		"token_ticker": "USDC", "token_address": "0x2222222222222222222222222222222222222222",
+		"token_decimals": 6, "amount": 0, "amount_raw": "0", "type": "deposit",
+		"status": "submitted", "source": "chain", "submission_status": "submitted",
+		"counterparty_address": "0x2222222222222222222222222222222222222222",
+		"idempotency_key":      "projection-native-types",
+	})
+	if err != nil {
+		t.Fatalf("create operation with omitted fields: %v", err)
+	}
+	read := func(t *testing.T) *evmwalletoperations.WalletOperation {
+		t.Helper()
+		result, err := orm.RetrieveOne[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID})
+		if err != nil {
+			t.Fatalf("retrieve operation: %v", err)
+		}
+		return result
+	}
+	initial := read(t)
+	if !initial.CreatedAt.Valid || initial.CreatedAt.InfinityModifier != pgtype.Finite ||
+		initial.BlockTimestamp.Valid || !initial.TxHash.Valid || initial.TxHash.String != "" {
+		t.Fatalf("omitted fields did not preserve database defaults and null: %#v", initial)
+	}
+
+	finite := time.Date(2024, 6, 1, 12, 34, 56, 123000000, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		value pgtype.Timestamptz
+	}{
+		{"finite", pgtype.Timestamptz{Time: finite, Valid: true}},
+		{"positive infinity", pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}},
+		{"negative infinity", pgtype.Timestamptz{InfinityModifier: pgtype.NegativeInfinity, Valid: true}},
+		{"null", pgtype.Timestamptz{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"block_timestamp": tc.value})
+			if err != nil || !updated {
+				t.Fatalf("write timestamp: updated=%t err=%v", updated, err)
+			}
+			got := read(t).BlockTimestamp
+			if got.Valid != tc.value.Valid || got.InfinityModifier != tc.value.InfinityModifier ||
+				(got.Valid && got.InfinityModifier == pgtype.Finite && !got.Time.Equal(tc.value.Time)) {
+				t.Fatalf("timestamp = %#v, want %#v", got, tc.value)
+			}
+		})
+	}
+	for _, value := range []pgtype.Text{{String: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd", Valid: true}, {String: "", Valid: true}} {
+		updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"tx_hash": value})
+		if err != nil || !updated {
+			t.Fatalf("write text %#v: updated=%t err=%v", value, updated, err)
+		}
+		if got := read(t).TxHash; got != value {
+			t.Fatalf("text = %#v, want %#v", got, value)
+		}
+	}
+	_, err = orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"tx_hash": pgtype.Text{}})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23502" {
+		t.Fatalf("invalid text error = %v, want not-null violation", err)
+	}
+	if pgErr.ColumnName != "" && pgErr.ColumnName != "tx_hash" {
+		t.Fatalf("invalid text violated column %q, want tx_hash", pgErr.ColumnName)
+	}
+}
+
 type offerProjection struct {
 	ID                    int                `db:"id"`
 	Status                string             `db:"status"`
@@ -360,7 +451,7 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retrieve offer projection: %v", err)
 	}
-	if projection.Status != "legal_review" || projection.StartAt.Status != pgtype.Null {
+	if projection.Status != "legal_review" || projection.StartAt.Valid {
 		t.Fatalf("unexpected enum or nullable timestamp: %#v", projection)
 	}
 	if len(projection.InvestorEligibility) != 2 || len(projection.MarketedJurisdictions) != 2 {

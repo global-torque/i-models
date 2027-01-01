@@ -5,12 +5,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 	"gopkg.in/yaml.v3"
 )
 
 func TestUserSerializationExcludesPassword(t *testing.T) {
-	nullTime := pgtype.Timestamptz{Status: pgtype.Null}
+	nullTime := pgtype.Timestamptz{}
 	model := UserUser{
 		ID:        7,
 		Password:  "secret",

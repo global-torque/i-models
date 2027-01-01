@@ -7,7 +7,7 @@ import (
 	"github.com/global-torque/go-common/db/v2"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const Table = "user_users"

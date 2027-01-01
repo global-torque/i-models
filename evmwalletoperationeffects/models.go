@@ -1,6 +1,6 @@
 package evmwalletoperationeffects
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // WalletOperationEffect is one canonical native transfer, ERC-20 transfer, or
 // contract event observed in a transaction receipt.

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/webdevelop-pro/i-models/distributions"
 	"github.com/webdevelop-pro/i-models/emails"
@@ -364,7 +365,8 @@ func validateColumnTypes(t *testing.T, typ reflect.Type, databaseColumns map[str
 		}
 
 		isPointerOrNullField := field.Type.Kind() == reflect.Pointer || strings.HasPrefix(field.Type.Name(), "Null")
-		isStatusAwareField := field.Type.PkgPath() == "github.com/global-torque/go-common/orm/v2/pgtype" ||
+		isStatusAwareField := field.Type == reflect.TypeFor[pgtype.Timestamptz]() ||
+			field.Type == reflect.TypeFor[pgtype.Text]() ||
 			field.Type.Kind() == reflect.Interface
 		if column.IsNullable == "NO" && isPointerOrNullField {
 			t.Errorf("column %s is not nullable but field %s has nullable type %s", columnName, field.Name, field.Type)
@@ -395,8 +397,11 @@ func isCompatibleGoType(typ reflect.Type, column databaseColumn) bool {
 	if strings.HasPrefix(typ.Name(), "Null") {
 		return true
 	}
-	if typ.PkgPath() == "github.com/global-torque/go-common/orm/v2/pgtype" {
-		return column.UDTName == "timestamptz" || column.UDTName == "varchar" || column.UDTName == "text"
+	switch typ {
+	case reflect.TypeFor[pgtype.Timestamptz]():
+		return column.UDTName == "timestamptz"
+	case reflect.TypeFor[pgtype.Text]():
+		return column.UDTName == "varchar" || column.UDTName == "text"
 	}
 
 	switch column.UDTName {
@@ -414,6 +419,29 @@ func isCompatibleGoType(typ reflect.Type, column databaseColumn) bool {
 		return typ.PkgPath() == "time" && typ.Name() == "Time"
 	default:
 		return typ.Kind() == reflect.String
+	}
+}
+
+func TestNativePGTypeCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		value  any
+		column string
+		want   bool
+	}{
+		{"timestamp to timestamptz", pgtype.Timestamptz{}, "timestamptz", true},
+		{"timestamp to text", pgtype.Timestamptz{}, "text", false},
+		{"text to text", pgtype.Text{}, "text", true},
+		{"text to varchar", pgtype.Text{}, "varchar", true},
+		{"text to timestamp", pgtype.Text{}, "timestamptz", false},
+		{"unrecognized native type", pgtype.Int4{}, "text", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := isCompatibleGoType(reflect.TypeOf(tc.value), databaseColumn{UDTName: tc.column})
+			if got != tc.want {
+				t.Fatalf("compatibility = %t, want %t", got, tc.want)
+			}
+		})
 	}
 }
 

@@ -1,8 +1,8 @@
 package evmredemptiongrantcommands
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // RedemptionGrantCommand is the durable prepare/confirm/revoke saga record.

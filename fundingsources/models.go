@@ -1,7 +1,7 @@
 package fundingsources
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/webdevelop-pro/i-models/wallets"
 
 	"github.com/global-torque/go-common/db/v2"
