@@ -17,7 +17,8 @@ broad table boundary for different service projections.
 `RetrieveInvestmentForUpdate` and `RetrieveRedemptionForUpdate` issue `FOR
 UPDATE`; pass a transaction-scoped repository and keep the subsequent write in
 that transaction. `UpdateUnlockedInvestment` and `UpdateUnlockedRedemption`
-perform compare-and-swap updates against the expected state and request lock.
+perform compare-and-swap updates against the expected state and, respectively,
+the not-started vault status or redemption request lock.
 Always check their returned boolean.
 
 ```go

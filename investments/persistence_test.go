@@ -3,6 +3,7 @@ package investments
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 
@@ -93,11 +94,12 @@ func TestRetrieveBusinessRowsForUpdate(t *testing.T) {
 
 func TestConditionalBusinessUpdatesRequireStatusAndUnlockedPath(t *testing.T) {
 	tests := []struct {
-		name       string
-		command    string
-		call       func(context.Context, *persistenceRepository) (bool, error)
-		table      string
-		lockColumn string
+		name                string
+		command             string
+		call                func(context.Context, *persistenceRepository) (bool, error)
+		table               string
+		lockColumn          string
+		additionalPredicate string
 	}{
 		{
 			name:    "investment changed",
@@ -108,12 +110,13 @@ func TestConditionalBusinessUpdatesRequireStatusAndUnlockedPath(t *testing.T) {
 					repo,
 					17,
 					InvestmentT("legally_confirmed"),
-					map[string]any{"vault_request_locked_at": sq.Expr("clock_timestamp()")},
+					map[string]any{"updated_at": sq.Expr("clock_timestamp()")},
 					sq.Expr("custody_funded_at IS NOT NULL"),
 				)
 			},
-			table:      "investment_investments",
-			lockColumn: "vault_request_locked_at IS NULL",
+			table:               "investment_investments",
+			lockColumn:          "vault_status = $3",
+			additionalPredicate: "custody_funded_at IS NOT NULL",
 		},
 		{
 			name:    "redemption conflict",
@@ -128,8 +131,9 @@ func TestConditionalBusinessUpdatesRequireStatusAndUnlockedPath(t *testing.T) {
 					sq.Expr("cancelled_at IS NULL"),
 				)
 			},
-			table:      "investment_redemptions",
-			lockColumn: "request_locked_at IS NULL",
+			table:               "investment_redemptions",
+			lockColumn:          "request_locked_at IS NULL",
+			additionalPredicate: "cancelled_at IS NULL",
 		},
 	}
 
@@ -149,14 +153,66 @@ func TestConditionalBusinessUpdatesRequireStatusAndUnlockedPath(t *testing.T) {
 				"id =",
 				"status =",
 				test.lockColumn,
+				test.additionalPredicate,
 			} {
 				if !strings.Contains(repo.execSQL, fragment) {
 					t.Fatalf("conditional SQL is missing %q: %s", fragment, repo.execSQL)
 				}
 			}
+			if test.table == "investment_investments" &&
+				(len(repo.execArgs) < 3 || repo.execArgs[2] != VaultStatusNotStarted) {
+				t.Fatalf("vault status argument = %#v, want %q", repo.execArgs, VaultStatusNotStarted)
+			}
 			if strings.Contains(repo.execSQL, "business_transition_version") {
 				t.Fatalf("conditional SQL uses forbidden business version: %s", repo.execSQL)
 			}
 		})
+	}
+}
+
+func TestUpdateUnlockedInvestmentBlocksCommittedWithoutLockTimestamp(t *testing.T) {
+	dsn := os.Getenv("BUSINESS_EVENTS_TEST_DSN")
+	if dsn == "" {
+		t.Skip("set BUSINESS_EVENTS_TEST_DSN to a disposable PostgreSQL database")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			t.Error(err)
+		}
+	})
+	_, err = tx.Exec(ctx, `CREATE TEMP TABLE investment_investments (
+		id integer, status text, vault_status text, vault_request_locked_at timestamptz, note text
+	);
+	INSERT INTO investment_investments VALUES (17, 'legally_confirmed', 'committed', NULL, 'original');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := UpdateUnlockedInvestment(ctx, tx, 17, InvestmentT("legally_confirmed"), map[string]any{"note": "changed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed {
+		t.Fatal("committed investment was updated")
+	}
+	var note string
+	if err := tx.QueryRow(ctx, "SELECT note FROM investment_investments WHERE id = 17").Scan(&note); err != nil {
+		t.Fatal(err)
+	}
+	if note != "original" {
+		t.Fatalf("note = %q, want original", note)
 	}
 }

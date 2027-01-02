@@ -25,7 +25,7 @@ func RetrieveInvestmentForUpdate(
 }
 
 // UpdateUnlockedInvestment conditionally changes one business row only while
-// its expected status and deposit request-path lock still match. Additional
+// its expected status matches and its vault status is not started. Additional
 // predicates carry service-owned custody/readiness checks. The boolean is true
 // only when exactly one row was affected and must be checked by every caller.
 func UpdateUnlockedInvestment(
@@ -36,19 +36,16 @@ func UpdateUnlockedInvestment(
 	updates map[string]any,
 	additionalPredicates ...sq.Sqlizer,
 ) (bool, error) {
-	predicates := append(
-		[]sq.Sqlizer{sq.Expr("vault_request_locked_at IS NULL")},
-		additionalPredicates...,
-	)
 	return orm.Update[InvestmentInvestment, *InvestmentInvestment](
 		ctx,
 		repo,
 		map[string]any{
-			"id":     investmentID,
-			"status": expectedStatus,
+			"id":           investmentID,
+			"status":       expectedStatus,
+			"vault_status": VaultStatusNotStarted,
 		},
 		updates,
-		predicates...,
+		additionalPredicates...,
 	)
 }
 
