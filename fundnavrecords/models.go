@@ -1,6 +1,6 @@
 package fundnavrecords
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // FundNAVRecord stores the complete, reproducible valuation snapshot used to
 // price ERC-7540 deposits and redemptions. Numeric values stay as decimal

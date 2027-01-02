@@ -237,6 +237,42 @@ func (e InvestmentStepT) String() string {
 	return string(e)
 }
 
+type VaultStatusT string
+
+const (
+	VaultStatusNotStarted           VaultStatusT = "not_started"
+	VaultStatusCommitted            VaultStatusT = "committed"
+	VaultStatusInsufficientCapacity VaultStatusT = "insufficient_capacity"
+	VaultStatusPending              VaultStatusT = "pending"
+	VaultStatusClaimable            VaultStatusT = "claimable"
+	VaultStatusClaimed              VaultStatusT = "claimed"
+)
+
+func AllVaultStatusT() []VaultStatusT {
+	return []VaultStatusT{
+		VaultStatusNotStarted,
+		VaultStatusCommitted,
+		VaultStatusInsufficientCapacity,
+		VaultStatusPending,
+		VaultStatusClaimable,
+		VaultStatusClaimed,
+	}
+}
+
+func (e VaultStatusT) IsValid() error {
+	switch e {
+	case VaultStatusNotStarted, VaultStatusCommitted, VaultStatusInsufficientCapacity,
+		VaultStatusPending, VaultStatusClaimable, VaultStatusClaimed:
+		return nil
+	default:
+		return errors.New("enum is not valid")
+	}
+}
+
+func (e VaultStatusT) String() string {
+	return string(e)
+}
+
 type VaultRequestOriginT string
 
 const (

@@ -1,8 +1,8 @@
 package evmredemptiongrantoutbox
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // GrantOutbox is the transactional provider-work item consumed by the

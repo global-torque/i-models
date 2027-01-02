@@ -1,7 +1,7 @@
 package investments
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // InvestmentInvestment is an object representing the database table.
@@ -34,6 +34,7 @@ type InvestmentInvestment struct {
 	ClosedAt                        pgtype.Timestamptz   `db:"closed_at" json:"closed_at" yaml:"closed_at"`
 	CreatedAt                       pgtype.Timestamptz   `db:"created_at" json:"created_at" yaml:"created_at"`
 	UpdatedAt                       pgtype.Timestamptz   `db:"updated_at" json:"updated_at" yaml:"updated_at"`
+	VaultStatus                     VaultStatusT         `db:"vault_status" json:"vault_status" yaml:"vault_status"`
 	VaultContractID                 *int                 `db:"vault_contract_id" json:"vault_contract_id,omitempty" yaml:"vault_contract_id,omitempty"`
 	RequestControllerChainAccountID *int                 `db:"request_controller_chain_account_id" json:"request_controller_chain_account_id,omitempty" yaml:"request_controller_chain_account_id,omitempty"`
 	RequestControllerAddress        *string              `db:"request_controller_address" json:"request_controller_address,omitempty" yaml:"request_controller_address,omitempty"`
@@ -101,6 +102,7 @@ func (model InvestmentInvestment) ToJSON() map[string]any {
 		"closed_at":                           model.ClosedAt,
 		"created_at":                          model.CreatedAt,
 		"updated_at":                          model.UpdatedAt,
+		"vault_status":                        model.VaultStatus,
 		"vault_contract_id":                   model.VaultContractID,
 		"request_controller_chain_account_id": model.RequestControllerChainAccountID,
 		"request_controller_address":          model.RequestControllerAddress,
@@ -142,7 +144,7 @@ func (model InvestmentInvestment) Fields() []string {
 		"commission", "cancelation_reason", "entity_id", "transaction_ref",
 		"escrow_data", "signature_data", "payment_data", "canceled_at",
 		"submited_at", "closed_at", "created_at", "updated_at",
-		"vault_contract_id", "request_controller_chain_account_id",
+		"vault_status", "vault_contract_id", "request_controller_chain_account_id",
 		"request_controller_address", "vault_request_origin", "vault_request_effect_id",
 		"custody_chain_account_id", "custody_funded_at", "custody_refund_locked_at",
 		"custody_released_at", "custody_refunded_at", "custody_transition_version",

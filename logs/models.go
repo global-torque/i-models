@@ -13,8 +13,8 @@ import (
 	"github.com/global-torque/go-common/context/v2/keys"
 	"github.com/global-torque/go-common/db/v2"
 	"github.com/global-torque/go-common/logger/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type ContextKey rune

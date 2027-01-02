@@ -83,8 +83,7 @@ shared concurrency protocol is part of the domain contract.
   untrusted input boundaries; an enum's Go type alone does not validate a cast
   string.
 - Nullable enums use generated-style wrappers such as `offers.NullOfferT`.
-- [`pgtype.Timestamptz`](pgtype/README.md) is a compatibility wrapper for SQL,
-  JSON, finite timestamps, and PostgreSQL infinity values.
+- PostgreSQL-specific model fields use `github.com/jackc/pgx/v5/pgtype`.
 
 ## Package catalog
 
@@ -109,7 +108,6 @@ shared concurrency protocol is part of the domain contract.
 | [`models`](models/README.md) | Generic CRUD compatibility facade | `wallet-api`, `email-worker`; model contract used broadly |
 | [`notifications`](notifications/README.md) | User notification rows | `evm-api`, `esign-api`, `email-worker` |
 | [`offers`](offers/README.md) | Offers, filer links, comments, and enums | `evm-api`, `wallet-api`, `payment-api`, `escrow-api`, `esign-api`, `email-worker` |
-| [`pgtype`](pgtype/README.md) | Timestamp compatibility types | `wallet-api` directly; model fields throughout this module |
 | [`profiles`](profiles/README.md) | Account profile/KYC data and JSONB mutation | `evm-api`, `wallet-api`, `payment-api`, `escrow-api`, `kyc-api`, `email-worker` |
 | [`pubsubactivities`](pubsubactivities/README.md) | Pub/Sub deduplication and domain-reaction leases | All event-consuming sibling services |
 | [`pubsublogs`](pubsublogs/README.md) | Legacy Pub/Sub log rows | No sibling runtime import found |

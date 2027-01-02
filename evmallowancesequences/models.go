@@ -1,6 +1,6 @@
 package evmallowancesequences
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // AllowanceSequence durably coordinates the approve(0), approve(amount),
 // pull, and cleanup operations for one exact ERC-20 allowance tuple.

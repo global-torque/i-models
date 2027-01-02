@@ -6,8 +6,8 @@ import (
 	"github.com/global-torque/go-common/db/v2"
 	"github.com/global-torque/go-common/logger/v2"
 	"github.com/global-torque/go-common/orm/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/pkg/errors"
 )
 

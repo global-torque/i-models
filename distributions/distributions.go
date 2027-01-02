@@ -1,7 +1,7 @@
 package distributions
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // DistributionDistribution is an object representing the database table.

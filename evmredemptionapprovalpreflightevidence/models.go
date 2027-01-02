@@ -1,6 +1,6 @@
 package evmredemptionapprovalpreflightevidence
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // RedemptionApprovalPreflightEvidence is an immutable finalized checkpoint
 // snapshot used to fence one manager approval transaction.

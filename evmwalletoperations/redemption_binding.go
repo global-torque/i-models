@@ -1,6 +1,6 @@
 package evmwalletoperations
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // RedemptionOperationBinding is the grant/evidence fence carried by an
 // evm_wallet_operations row. It is a value object rather than a child table;

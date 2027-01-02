@@ -1,6 +1,6 @@
 package evmvaultliquidityquarantines
 
-import "github.com/global-torque/go-common/orm/v2/pgtype"
+import "github.com/jackc/pgx/v5/pgtype"
 
 // VaultLiquidityQuarantine is operational safety evidence for a finalized
 // shortfall. It never introduces a redemption business status.

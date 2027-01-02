@@ -2,8 +2,8 @@ package emails
 
 import (
 	"github.com/global-torque/go-common/db/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // EmailEmail is an object representing the database table.

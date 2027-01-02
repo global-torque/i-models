@@ -3,14 +3,19 @@ package schemaconformance_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"reflect"
+	"strconv"
 	"testing"
+	"time"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/global-torque/go-common/logger/v2"
 	"github.com/global-torque/go-common/orm/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/webdevelop-pro/i-models/evmwalletoperationeffects"
 	"github.com/webdevelop-pro/i-models/evmwalletoperations"
@@ -19,11 +24,347 @@ import (
 	"github.com/webdevelop-pro/i-models/offers"
 )
 
+func TestWalletOperationReceiptParticipantsAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+
+	var dataType, nullable string
+	err = tx.QueryRow(ctx, `SELECT data_type, is_nullable
+		FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'evm_wallet_operations'
+			AND column_name = 'receipt_participants'`).Scan(&dataType, &nullable)
+	if err != nil || dataType != "jsonb" || nullable != "NO" {
+		t.Fatalf("receipt_participants column contract: type=%q nullable=%q err=%v", dataType, nullable, err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO evm_wallet_operations(
+			id, chain, wallet_address, token_ticker, token_address, token_decimals,
+			amount, amount_raw, type, status, source, submission_status,
+			counterparty_address, idempotency_key
+		) VALUES (-701004, 'ethereum-sepolia', '0x1111111111111111111111111111111111111111',
+			'USDC', '0x2222222222222222222222222222222222222222', 6,
+			0, '12345678901234567890123456789012345678901234567890', 'withdrawal', 'submitted', 'platform', 'submitted',
+			'0x3333333333333333333333333333333333333333', 'projection-receipt-participants')
+	`)
+	if err != nil {
+		t.Fatalf("insert operation: %v", err)
+	}
+
+	type projection struct {
+		ID                  int             `db:"id"`
+		ReorgCount          int             `db:"reorg_count"`
+		ReceiptParticipants json.RawMessage `db:"receipt_participants"`
+	}
+	read := func(wantGeneration int, wantJSON string) {
+		t.Helper()
+		value, err := orm.RetrieveOneAs[evmwalletoperations.WalletOperation, projection](ctx, repo, sq.Eq{"id": -701004})
+		if err != nil {
+			t.Fatalf("retrieve participant projection: %v", err)
+		}
+		var want any
+		if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
+			t.Fatal(err)
+		}
+		var projected any
+		if err := json.Unmarshal(value.ReceiptParticipants, &projected); err != nil {
+			t.Fatal(err)
+		}
+		if value.ID != -701004 || value.ReorgCount != wantGeneration || !reflect.DeepEqual(projected, want) {
+			t.Fatalf("participant projection = %#v, want generation=%d json=%s", value, wantGeneration, wantJSON)
+		}
+	}
+
+	read(0, `{}`)
+
+	const empty = `{"generation":0,"transfers":[]}`
+	const populated = `{"generation":1,"transfers":[{"kind":"erc20_transfer","index":0,"asset":"0x2222222222222222222222222222222222222222","from":"0x1111111111111111111111111111111111111111","to":"0x3333333333333333333333333333333333333333","amount_raw":"12345678901234567890123456789012345678901234567890","decimals":6,"occurrence":0}],"reserved":{"operation_id":-701004,"kind":"erc20_transfer","index":0}}`
+	for _, step := range []struct {
+		generation int
+		snapshot   string
+	}{{0, empty}, {1, populated}} {
+		_, err := tx.Exec(ctx, "UPDATE evm_wallet_operations SET reorg_count = $1, receipt_participants = $2::jsonb WHERE id = $3", step.generation, step.snapshot, -701004)
+		if err != nil {
+			t.Fatalf("store snapshot: %v", err)
+		}
+		read(step.generation, step.snapshot)
+	}
+
+	rows, err := tx.Query(ctx, "SELECT id, user_id, profile_id, receipt_participants FROM evm_wallet_operations WHERE id = $1", -701004)
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation, err := pgx.CollectExactlyOneRow(rows, pgx.RowToStructByNameLax[evmwalletoperations.WalletOperation])
+	if err != nil {
+		t.Fatalf("read populated model: %v", err)
+	}
+	if operation.UserID != nil || operation.ProfileID != nil {
+		t.Fatal("operation unexpectedly has owners")
+	}
+	var tagged, want any
+	tagJSON, err := json.Marshal(operation.GetValueByTag("receipt_participants"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(tagJSON, &tagged); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(populated), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(tagged, want) {
+		t.Fatalf("tag accessor = %s, want %s", tagJSON, populated)
+	}
+	for _, field := range operation.Fields() {
+		if field == "receipt_participants" {
+			t.Fatal("default Fields exposed receipt_participants")
+		}
+	}
+	if _, ok := operation.ToJSON()["receipt_participants"]; ok {
+		t.Fatal("ToJSON exposed receipt_participants")
+	}
+	data, err := json.Marshal(operation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["receipt_participants"]; ok {
+		t.Fatal("JSON exposed receipt_participants")
+	}
+	if _, ok := fields["ReceiptParticipants"]; ok {
+		t.Fatal("JSON exposed ReceiptParticipants")
+	}
+}
+
+func TestWalletOperationUserOpHashAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+
+	insert := func(id int, chain string) {
+		t.Helper()
+		_, err := tx.Exec(ctx, `
+			INSERT INTO evm_wallet_operations(
+				id, chain, wallet_address, token_ticker, token_address, token_decimals,
+				amount, amount_raw, type, status, source, submission_status,
+				counterparty_address, idempotency_key
+			) VALUES ($1, $2, '0x1111111111111111111111111111111111111111',
+				'USDC', '0x2222222222222222222222222222222222222222', 6,
+				0, '0', 'deposit', 'submitted', 'chain', 'submitted',
+				'0x2222222222222222222222222222222222222222', $3)
+		`, id, chain, "projection-user-op-"+strconv.Itoa(-id))
+		if err != nil {
+			t.Fatalf("insert operation %d: %v", id, err)
+		}
+	}
+	insert(-701001, "ethereum-sepolia")
+	insert(-701002, "ethereum-sepolia")
+	insert(-701003, "ethereum")
+
+	const (
+		userOpHash = "0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+		mixedHash  = "0xABCDEFabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
+		outerHash  = "0x1234567890123456789012345678901234567890123456789012345678901234"
+	)
+	retrieve := func(id int, want string) *evmwalletoperations.WalletOperation {
+		t.Helper()
+		operation, err := orm.RetrieveOne[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": id})
+		if err != nil {
+			t.Fatalf("retrieve operation %d: %v", id, err)
+		}
+		if got := operation.GetValueByTag("user_op_hash"); got != want {
+			t.Fatalf("operation %d user_op_hash = %#v, want %q", id, got, want)
+		}
+		if operation.UserID != nil || operation.ProfileID != nil {
+			t.Fatalf("operation %d unexpectedly has owners", id)
+		}
+		if _, ok := operation.ToJSON()["user_op_hash"]; ok {
+			t.Fatal("ToJSON exposed user_op_hash")
+		}
+		data, err := json.Marshal(operation)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["user_op_hash"]; ok {
+			t.Fatal("JSON exposed user_op_hash")
+		}
+		return operation
+	}
+
+	updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": -701001}, map[string]any{"user_op_hash": userOpHash, "tx_hash": outerHash})
+	if err != nil || !updated {
+		t.Fatalf("store distinct hashes: updated=%t err=%v", updated, err)
+	}
+	retrieve(-701002, "")
+	retrieve(-701003, "")
+	operation := retrieve(-701001, userOpHash)
+	if operation.TxHash.String != outerHash {
+		t.Fatalf("outer hash = %q, want %q", operation.TxHash.String, outerHash)
+	}
+	updated, err = orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": -701003}, map[string]any{"user_op_hash": mixedHash})
+	if err != nil || !updated {
+		t.Fatalf("store same hash on different chain: updated=%t err=%v", updated, err)
+	}
+	retrieve(-701003, mixedHash)
+
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = savepoint.Exec(ctx, "UPDATE evm_wallet_operations SET user_op_hash = $1 WHERE id = $2", mixedHash, -701002)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("case-insensitive same-chain collision error = %v, want unique violation", err)
+	}
+	if err := savepoint.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	retrieve(-701002, "")
+}
+
 type transactionRepository struct {
 	pgx.Tx
 }
 
 func (transactionRepository) Lg() logger.Logger { return logger.Logger{} }
+
+func TestNativeWalletOperationTypesAgainstPostgreSQL(t *testing.T) {
+	if os.Getenv("I_MODELS_SCHEMA_TEST") != "1" {
+		t.Skip("set I_MODELS_SCHEMA_TEST=1 to run PostgreSQL projection parity")
+	}
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, schemaDatabaseURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := conn.Close(ctx); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := tx.Rollback(ctx); err != nil && err != pgx.ErrTxClosed {
+			t.Errorf("rollback transaction: %v", err)
+		}
+	})
+	repo := transactionRepository{Tx: tx}
+	created, err := orm.Create[evmwalletoperations.WalletOperation](ctx, repo, map[string]any{
+		"chain": "ethereum-sepolia", "wallet_address": "0x1111111111111111111111111111111111111111",
+		"token_ticker": "USDC", "token_address": "0x2222222222222222222222222222222222222222",
+		"token_decimals": 6, "amount": 0, "amount_raw": "0", "type": "deposit",
+		"status": "submitted", "source": "chain", "submission_status": "submitted",
+		"counterparty_address": "0x2222222222222222222222222222222222222222",
+		"idempotency_key":      "projection-native-types",
+	})
+	if err != nil {
+		t.Fatalf("create operation with omitted fields: %v", err)
+	}
+	read := func(t *testing.T) *evmwalletoperations.WalletOperation {
+		t.Helper()
+		result, err := orm.RetrieveOne[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID})
+		if err != nil {
+			t.Fatalf("retrieve operation: %v", err)
+		}
+		return result
+	}
+	initial := read(t)
+	if !initial.CreatedAt.Valid || initial.CreatedAt.InfinityModifier != pgtype.Finite ||
+		initial.BlockTimestamp.Valid || !initial.TxHash.Valid || initial.TxHash.String != "" {
+		t.Fatalf("omitted fields did not preserve database defaults and null: %#v", initial)
+	}
+
+	finite := time.Date(2024, 6, 1, 12, 34, 56, 123000000, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		value pgtype.Timestamptz
+	}{
+		{"finite", pgtype.Timestamptz{Time: finite, Valid: true}},
+		{"positive infinity", pgtype.Timestamptz{InfinityModifier: pgtype.Infinity, Valid: true}},
+		{"negative infinity", pgtype.Timestamptz{InfinityModifier: pgtype.NegativeInfinity, Valid: true}},
+		{"null", pgtype.Timestamptz{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"block_timestamp": tc.value})
+			if err != nil || !updated {
+				t.Fatalf("write timestamp: updated=%t err=%v", updated, err)
+			}
+			got := read(t).BlockTimestamp
+			if got.Valid != tc.value.Valid || got.InfinityModifier != tc.value.InfinityModifier ||
+				(got.Valid && got.InfinityModifier == pgtype.Finite && !got.Time.Equal(tc.value.Time)) {
+				t.Fatalf("timestamp = %#v, want %#v", got, tc.value)
+			}
+		})
+	}
+	for _, value := range []pgtype.Text{{String: "0xabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd", Valid: true}, {String: "", Valid: true}} {
+		updated, err := orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"tx_hash": value})
+		if err != nil || !updated {
+			t.Fatalf("write text %#v: updated=%t err=%v", value, updated, err)
+		}
+		if got := read(t).TxHash; got != value {
+			t.Fatalf("text = %#v, want %#v", got, value)
+		}
+	}
+	_, err = orm.Update[evmwalletoperations.WalletOperation](ctx, repo, sq.Eq{"id": created.ID}, map[string]any{"tx_hash": pgtype.Text{}})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23502" {
+		t.Fatalf("invalid text error = %v, want not-null violation", err)
+	}
+	if pgErr.ColumnName != "" && pgErr.ColumnName != "tx_hash" {
+		t.Fatalf("invalid text violated column %q, want tx_hash", pgErr.ColumnName)
+	}
+}
 
 type offerProjection struct {
 	ID                    int                `db:"id"`
@@ -110,7 +451,7 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retrieve offer projection: %v", err)
 	}
-	if projection.Status != "legal_review" || projection.StartAt.Status != pgtype.Null {
+	if projection.Status != "legal_review" || projection.StartAt.Valid {
 		t.Fatalf("unexpected enum or nullable timestamp: %#v", projection)
 	}
 	if len(projection.InvestorEligibility) != 2 || len(projection.MarketedJurisdictions) != 2 {
@@ -181,6 +522,9 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 	](ctx, repo, sq.Eq{"id": investmentID})
 	if err != nil {
 		t.Fatalf("retrieve investment projection: %v", err)
+	}
+	if investment.VaultStatus != investments.VaultStatusNotStarted {
+		t.Fatalf("omitted vault_status projected as %q, want not_started", investment.VaultStatus)
 	}
 	if investment.CreatedBy != userID ||
 		investment.Amount == nil ||
@@ -394,4 +738,74 @@ func TestOfferProjectionAgainstPostgreSQL(t *testing.T) {
 			topicsJSON,
 		)
 	}
+
+	assertReviewHold := func(id int64, want bool) {
+		t.Helper()
+		projected, err := orm.RetrieveOne[evmwalletoperationeffects.WalletOperationEffect](ctx, repo, sq.Eq{"id": id})
+		if err != nil {
+			t.Fatalf("retrieve effect %d: %v", id, err)
+		}
+		if got, ok := projected.ToJSON()["request_review_hold"].(bool); !ok || got != want {
+			t.Errorf("effect %d ToJSON request_review_hold = %#v, want %t", id, projected.ToJSON()["request_review_hold"], want)
+		}
+		data, err := json.Marshal(projected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := fields["request_review_hold"].(bool); !ok || got != want {
+			t.Errorf("effect %d JSON request_review_hold = %#v, want %t", id, fields["request_review_hold"], want)
+		}
+	}
+	var defaultHold bool
+	if err := tx.QueryRow(ctx, "SELECT request_review_hold FROM evm_wallet_operation_effects WHERE id = $1", effectID).Scan(&defaultHold); err != nil {
+		t.Fatalf("read default request review hold: %v", err)
+	}
+	if defaultHold {
+		t.Fatal("default request review hold is true, want false")
+	}
+	assertReviewHold(effectID, false)
+
+	var requestOperationID int
+	err = tx.QueryRow(ctx, `
+		INSERT INTO evm_wallet_operations(
+			id, user_id, profile_id, chain, wallet_address, token_ticker,
+			token_address, token_decimals, amount, amount_raw, type, status,
+			source, submission_status, counterparty_address, idempotency_key,
+			tx_hash, block_number, block_timestamp, receipt_block_hash, reorg_count
+		) VALUES (
+			-700002, $1, $2, 'ethereum-sepolia', $3, 'USDC',
+			$4, 6, 1, '1000000', 'deposit', 'confirmed',
+			'chain', 'confirmed', $4, 'projection-held-request',
+			'0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+			123, clock_timestamp(),
+			'0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 3
+		) RETURNING id
+	`, userID, profileID, executorAddress, targetAddress).Scan(&requestOperationID)
+	if err != nil {
+		t.Fatalf("insert confirmed DepositRequest parent: %v", err)
+	}
+
+	var requestEffectID int64
+	err = tx.QueryRow(ctx, `
+		INSERT INTO evm_wallet_operation_effects(
+			id, operation_id, chain, effect_kind, effect_index, wallet_address,
+			contract_address, event_signature, event_topics, event_data,
+			event_assets_raw, subject_address, receipt_generation, canonical, request_review_hold
+		) VALUES (
+			-700002, $1, 'ethereum-sepolia', 'contract_event', 18, $2,
+			$3, $4::text, jsonb_build_array($4::text, $5::text, $5::text, $6::text),
+			$7, '1000000', $2, 3, true, true
+		) RETURNING id
+	`, requestOperationID, executorAddress, targetAddress,
+		"0xbb58420bb8ce44e11b84e214cc0de10ce5e7c24d0355b2815c3d758b514cae72",
+		executorTopic, zeroValueData,
+		executorTopic+"00000000000000000000000000000000000000000000000000000000000f4240").Scan(&requestEffectID)
+	if err != nil {
+		t.Fatalf("insert held DepositRequest effect: %v", err)
+	}
+	assertReviewHold(requestEffectID, true)
 }

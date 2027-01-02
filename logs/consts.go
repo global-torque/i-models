@@ -48,6 +48,7 @@ const (
 	ServicesTAlchemy      ServicesT = "alchemy"
 	ServicesTNovu         ServicesT = "novu"
 	ServicesTTurnkey      ServicesT = "turnkey"
+	ServicesTInfura       ServicesT = "infura"
 )
 
 func AllServicesT() []ServicesT {
@@ -64,12 +65,13 @@ func AllServicesT() []ServicesT {
 		ServicesTAlchemy,
 		ServicesTNovu,
 		ServicesTTurnkey,
+		ServicesTInfura,
 	}
 }
 
 func (e ServicesT) IsValid() error {
 	switch e {
-	case ServicesTNorthCapital, ServicesTPlaid, ServicesTSendgrid, ServicesTHellosign, ServicesTDocuSeal, ServicesTPandadoc, ServicesTTwilio, ServicesTOry, ServicesTDwolla, ServicesTAlchemy, ServicesTNovu, ServicesTTurnkey:
+	case ServicesTNorthCapital, ServicesTPlaid, ServicesTSendgrid, ServicesTHellosign, ServicesTDocuSeal, ServicesTPandadoc, ServicesTTwilio, ServicesTOry, ServicesTDwolla, ServicesTAlchemy, ServicesTNovu, ServicesTTurnkey, ServicesTInfura:
 		return nil
 	default:
 		return errors.New("enum is not valid")

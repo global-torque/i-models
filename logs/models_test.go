@@ -15,6 +15,12 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func TestServicesTInfuraIsValid(t *testing.T) {
+	if err := ServicesT("infura").IsValid(); err != nil {
+		t.Fatalf("ServicesT(\"infura\").IsValid() = %v, want nil", err)
+	}
+}
+
 type rowFunc func(dest ...any) error
 
 func (fn rowFunc) Scan(dest ...any) error {

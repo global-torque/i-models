@@ -2,7 +2,7 @@ package evmwalletbalances
 
 import (
 	"github.com/global-torque/go-common/db/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // WalletBalance is the read-path cache for a managed wallet's token

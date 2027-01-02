@@ -1,7 +1,7 @@
 package offers
 
 import (
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // OfferComment is a generic comment attached through a Django content type.

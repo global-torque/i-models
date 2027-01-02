@@ -2,7 +2,7 @@ package evmchainaccounts
 
 import (
 	"github.com/global-torque/go-common/db/v2"
-	"github.com/global-torque/go-common/orm/v2/pgtype"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // EvmChainAccount is an object representing the database table.
